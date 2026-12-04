@@ -479,9 +479,9 @@ public class JsonDataStore extends AbstractDataStore {
                     callback.store(paramMap, dataMap);
                     crawlerStatsHelper.record(statsKey, StatsAction.FINISHED);
                 } catch (final CrawlingAccessException e) {
-                    aborted = handleCrawlingAccessException(dataConfig, crawlerStatsHelper, statsKey, dataMap, e);
+                    aborted = handleCrawlingAccessException(dataConfig, crawlerStatsHelper, statsKey, e);
                 } catch (final Throwable t) {
-                    logger.warn("Crawling Access Exception at : {}", dataMap, t);
+                    logger.warn("Crawling Access Exception at : {}", statsKey.getId(), t);
                     final FailureUrlService failureUrlService = ComponentUtil.getComponent(FailureUrlService.class);
                     failureUrlService.store(dataConfig, t.getClass().getCanonicalName(), statsKey.getId(), t);
                     crawlerStatsHelper.record(statsKey, StatsAction.EXCEPTION);
@@ -543,13 +543,12 @@ public class JsonDataStore extends AbstractDataStore {
      * @param dataConfig the data configuration being crawled
      * @param crawlerStatsHelper the statistics helper
      * @param statsKey the statistics key for this record
-     * @param dataMap the partially built document, for logging
      * @param e the failure
      * @return {@code true} if the exception asked the crawl to abort
      */
     private boolean handleCrawlingAccessException(final DataConfig dataConfig, final CrawlerStatsHelper crawlerStatsHelper,
-            final StatsKeyObject statsKey, final Map<String, Object> dataMap, final CrawlingAccessException e) {
-        logger.warn("Crawling Access Exception at : {}", dataMap, e);
+            final StatsKeyObject statsKey, final CrawlingAccessException e) {
+        logger.warn("Crawling Access Exception at : {}", statsKey.getId(), e);
 
         Throwable target = e;
         if (target instanceof final MultipleCrawlingAccessException ex) {
