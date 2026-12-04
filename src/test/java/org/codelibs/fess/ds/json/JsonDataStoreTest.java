@@ -49,6 +49,7 @@ import org.codelibs.fess.opensearch.config.exentity.FailureUrl;
 import org.codelibs.fess.script.ScriptEngineFactory;
 import org.codelibs.fess.script.javascript.JavaScriptEngine;
 import org.codelibs.fess.util.ComponentUtil;
+import org.codelibs.fess.crawler.exception.CrawlingAccessException;
 
 /**
  * Comprehensive unit tests for JsonDataStore class.
@@ -1584,6 +1585,48 @@ public class JsonDataStoreTest extends UnitDsTestCase {
             assertTrue("the failure is filed against line 2: " + failureUrls, failureUrls.get(0).endsWith("@2"));
             assertTrue("the line is reported as a data store error, not a NullPointerException: " + failureUrls,
                     failureUrls.get(0).startsWith(DataStoreException.class.getName()));
+        } finally {
+            Files.deleteIfExists(file);
+        }
+    }
+
+    /**
+     * Test that the warning on a failed record names the position it is filed under and carries
+     * none of its values, for both of the paths that handle a failed record.
+     */
+    @Test
+    public void test_storeData_logsThePositionOfAFailedRecordAndNoneOfItsValues() throws Exception {
+        final Path file = Files.createTempFile("secret", ".jsonl");
+
+        try {
+            Files.writeString(file, "{\"url\":\"http://example.com/1\",\"body\":\"SECRET-MARKER\"}\n");
+
+            for (final RuntimeException failure : new RuntimeException[] { new IllegalStateException("rejected"),
+                    new CrawlingAccessException("not accessible") }) {
+                failureUrls.clear();
+                final TestIndexUpdateCallback callback = new TestIndexUpdateCallback() {
+                    @Override
+                    public void store(final DataStoreParams paramMap, final Map<String, Object> dataMap) {
+                        throw failure;
+                    }
+                };
+                final DataStoreParams params = new DataStoreParams();
+                params.put("files", file.toString());
+                final Map<String, String> scriptMap = new HashMap<>();
+                scriptMap.put("url", "url");
+                scriptMap.put("content", "body");
+
+                final List<String> logMessages =
+                        captureDataStoreLogs(() -> dataStore.storeData(new DataConfig(), callback, params, scriptMap, new HashMap<>()));
+
+                assertEquals("one failed record: " + failureUrls, 1, failureUrls.size());
+                final String position = failureUrls.get(0).substring(failureUrls.get(0).indexOf(" @ ") + 3);
+                assertTrue("the failure is filed under the line: " + position, position.endsWith("@1"));
+                assertTrue("the warning names the position: " + logMessages,
+                        logMessages.contains("Crawling Access Exception at : " + position));
+                assertFalse("no value of the record is logged: " + logMessages,
+                        logMessages.stream().anyMatch(m -> m.contains("SECRET-MARKER")));
+            }
         } finally {
             Files.deleteIfExists(file);
         }
