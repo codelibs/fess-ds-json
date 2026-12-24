@@ -169,6 +169,17 @@ public class JsonDataStore extends AbstractDataStore {
                 return;
             }
         }
+        final RecordPermissions permissions;
+        try {
+            permissions = RecordPermissions.of(paramMap);
+        } catch (final DataStoreException e) {
+            // returning normally would let Fess remove the documents of the previous crawls
+            recordParameterFailure(dataConfig, paramMap, "role", e);
+            throw e;
+        }
+        if (permissions != null) {
+            logger.info("The roles are read from the records. The Permissions of this data config are not applied.");
+        }
         final boolean hasUrls = StringUtil.isNotBlank(paramMap.getAsString(JsonSourceResolver.URLS_PARAM));
         List<String> urls = List.of();
         JsonApiClient client = null;
@@ -205,7 +216,7 @@ public class JsonDataStore extends AbstractDataStore {
                 break;
             }
             aborted = processSource(dataConfig, callback, paramMap, scriptMap, defaultDataMap, source, fileEncoding, format, rootPath,
-                    encryptPropertyPattern).aborted();
+                    encryptPropertyPattern, permissions).aborted();
             if (aborted) {
                 // The data store was asked to abort on this record; stop reading further sources.
                 break;
@@ -228,7 +239,7 @@ public class JsonDataStore extends AbstractDataStore {
                         break;
                     }
                     final SourceResult result = processSource(dataConfig, callback, paramMap, scriptMap, defaultDataMap,
-                            new UrlJsonSource(pageName, response), fileEncoding, format, rootPath, encryptPropertyPattern);
+                            new UrlJsonSource(pageName, response), fileEncoding, format, rootPath, encryptPropertyPattern, permissions);
                     aborted = result.aborted();
                     if (aborted || !alive) {
                         break;
@@ -441,7 +452,8 @@ public class JsonDataStore extends AbstractDataStore {
      */
     protected SourceResult processSource(final DataConfig dataConfig, final IndexUpdateCallback callback, final DataStoreParams paramMap,
             final Map<String, String> scriptMap, final Map<String, Object> defaultDataMap, final JsonSource source,
-            final String fileEncoding, final JsonRecordReader.Format format, final String rootPath, final Pattern encryptPropertyPattern) {
+            final String fileEncoding, final JsonRecordReader.Format format, final String rootPath, final Pattern encryptPropertyPattern,
+            final RecordPermissions permissions) {
         final CrawlerStatsHelper crawlerStatsHelper = ComponentUtil.getCrawlerStatsHelper();
         final String scriptType = getScriptType(paramMap);
         final long readInterval = getReadInterval(paramMap);
@@ -454,6 +466,7 @@ public class JsonDataStore extends AbstractDataStore {
         boolean unreadable = false;
         boolean rootPathUnmatched = false;
         int count = 0;
+        int hidden = 0;
 
         logger.info("Loading {}", source.getName());
         try (JsonSource openSource = source;
@@ -525,6 +538,15 @@ public class JsonDataStore extends AbstractDataStore {
                     final Map<String, Object> resultMap = new LinkedHashMap<>(scriptParamMap);
                     resultMap.putAll(record);
 
+                    // before the script, so that a role script has the last word
+                    if (permissions != null) {
+                        final List<String> roles = permissions.resolve(record);
+                        if (roles.isEmpty()) {
+                            hidden++;
+                        }
+                        dataMap.put(ComponentUtil.getFessConfig().getIndexFieldRole(), roles);
+                    }
+
                     crawlerStatsHelper.record(statsKey, StatsAction.PREPARED);
 
                     for (final Map.Entry<String, String> entry : scriptMap.entrySet()) {
@@ -580,6 +602,9 @@ public class JsonDataStore extends AbstractDataStore {
             logger.warn("Failed to parse {}.", source.getName(), e);
             recordSourceFailure(dataConfig, source, e);
             unreadable = true;
+        }
+        if (hidden > 0) {
+            logger.info("{} records of {} name no user or group, so their documents get no role.", hidden, source.getName());
         }
         return new SourceResult(aborted, count, unreadable, rootPathUnmatched);
     }

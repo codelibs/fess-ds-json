@@ -129,6 +129,35 @@ paging therefore fails the crawl.
 
 There is no incremental fetch, OAuth or `POST`, and no proxy setting.
 
+### Permissions from the records
+
+```
+role.user_pointer=/acl/users
+role.group_pointer=/acl/groups
+default_permissions={role}admin
+```
+
+When a pointer is set, the roles of each document are the users and groups its record names, plus
+`default_permissions`, and the **Permissions** field of the data config is not applied. A `role` entry
+in the script still replaces them.
+
+| Parameter | Description |
+| --- | --- |
+| `role.user_pointer`, `role.group_pointer` | JSON Pointer in each record (after `root_path`) to a name or an array of names. |
+| `default_permissions` | Comma-separated permissions such as `{role}admin`, added to every document. Used only with a pointer. |
+
+The names must be the ones Fess knows the users and groups by. Objects and names containing a
+backslash are skipped with a WARN. A record that names nobody gets `default_permissions` only, and its
+document is not searchable when that is empty. `{role}guest` in `default_permissions` makes every
+document public.
+
+**Changing who may read a document does not remove its old version at once.** The roles are part of the
+document ID, so a changed record is indexed as a new document, and the old one stays searchable with its
+old roles until it expires (the cleanup period, 3 days by default). The same applies to the documents
+indexed before you first set a pointer, which usually carry `{role}guest`. To remove them at the end of
+each crawl, set `keep_expires_docs=false` on the data config. A crawl which ends normally after reading
+only a part of the data then removes the rest at once, so use it where that is acceptable.
+
 ### `root_path`
 
 A JSON Pointer to a nested array indexes its elements as records:
