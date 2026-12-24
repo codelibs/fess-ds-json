@@ -34,7 +34,8 @@ import org.codelibs.fess.entity.DataStoreParams;
 import org.codelibs.fess.exception.DataStoreException;
 
 /**
- * Builds the list of {@link JsonSource}s a crawl should read from its parameters.
+ * Builds the list of local {@link JsonSource}s a crawl should read from its parameters. The
+ * {@code urls} parameter is read by {@link JsonDataStore}, one page at a time.
  */
 public class JsonSourceResolver {
 
@@ -88,8 +89,8 @@ public class JsonSourceResolver {
      *
      * @param paramMap the data store parameters
      * @return the sources, ordered oldest first within each directory
-     * @throws DataStoreException if no source parameter is set, if {@code urls} is set, or if a
-     *             pattern parameter is not a valid regular expression
+     * @throws DataStoreException if no source parameter is set, or if a pattern parameter is not a
+     *             valid regular expression
      */
     public List<JsonSource> resolve(final DataStoreParams paramMap) {
         final String files = paramMap.getAsString(FILES_PARAM);
@@ -98,8 +99,6 @@ public class JsonSourceResolver {
         if (StringUtil.isBlank(files) && StringUtil.isBlank(dirs) && StringUtil.isBlank(urls)) {
             throw new DataStoreException(FILES_PARAM + ", " + DIRS_PARAM + " and " + URLS_PARAM + " are blank.");
         }
-        rejectUnsupportedUrls(urls);
-
         final String[] suffixes = getFileSuffixes(paramMap);
         final Pattern includePattern = compilePattern(INCLUDE_PATTERN_PARAM, paramMap.getAsString(INCLUDE_PATTERN_PARAM));
         final Pattern excludePattern = compilePattern(EXCLUDE_PATTERN_PARAM, paramMap.getAsString(EXCLUDE_PATTERN_PARAM));
@@ -154,7 +153,7 @@ public class JsonSourceResolver {
         }
 
         if (sources.isEmpty() && logger.isDebugEnabled()) {
-            logger.debug("No sources for files={}, directories={}, urls={}", files, dirs, urls);
+            logger.debug("No local sources for files={}, directories={}", files, dirs);
         }
         return sources;
     }
@@ -280,26 +279,6 @@ public class JsonSourceResolver {
         } catch (final NumberFormatException e) {
             logger.warn("{} is not an int value: {}. Using {}.", MAX_DEPTH_PARAM, value, DEFAULT_MAX_DEPTH, e);
             return DEFAULT_MAX_DEPTH;
-        }
-    }
-
-    /**
-     * Refuses the {@code urls} parameter until remote sources are implemented.
-     *
-     * <p>
-     * Remote sources are a later phase. Until then the parameter is refused rather than accepted
-     * and ignored: ignoring it means no exception, no failure record and no documents, which is a
-     * worse answer to a configuration this resolver cannot honour than saying so. Exposed
-     * separately from {@link #resolve(DataStoreParams)} so that a caller can make the same check
-     * early and attribute the failure to this parameter rather than to the data config.
-     * </p>
-     *
-     * @param value the parameter value, may be {@code null} or blank
-     * @throws DataStoreException if the value is not blank
-     */
-    protected static void rejectUnsupportedUrls(final String value) {
-        if (StringUtil.isNotBlank(value)) {
-            throw new DataStoreException(URLS_PARAM + " is not supported yet. Use " + FILES_PARAM + " or " + DIRS_PARAM + " instead.");
         }
     }
 

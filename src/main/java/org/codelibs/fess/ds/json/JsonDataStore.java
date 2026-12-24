@@ -17,6 +17,9 @@ package org.codelibs.fess.ds.json;
 
 import java.io.IOException;
 import java.io.InputStream;
+import org.codelibs.curl.CurlResponse;
+import java.util.Set;
+import java.util.HashSet;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -147,7 +150,7 @@ public class JsonDataStore extends AbstractDataStore {
             // every remaining source instead of reporting a plain configuration error.
             format = JsonRecordReader.parseFormat(paramMap.getAsString(FORMAT_PARAM));
         } catch (final DataStoreException e) {
-            recordParameterFailure(dataConfig, FORMAT_PARAM, e);
+            recordParameterFailure(dataConfig, paramMap, FORMAT_PARAM, e);
             return;
         }
         // The pattern parameters get the same treatment, and mostly for the same reason: an
@@ -162,18 +165,23 @@ public class JsonDataStore extends AbstractDataStore {
             try {
                 JsonSourceResolver.compilePattern(patternParam, paramMap.getAsString(patternParam));
             } catch (final DataStoreException e) {
-                recordParameterFailure(dataConfig, patternParam, e);
+                recordParameterFailure(dataConfig, paramMap, patternParam, e);
                 return;
             }
         }
-        // And the same for urls, which this phase cannot honour at all. Letting the resolver's
-        // exception escape would file the failure against configId:name, which is precisely the
-        // attribution these checks exist to fix.
-        try {
-            JsonSourceResolver.rejectUnsupportedUrls(paramMap.getAsString(JsonSourceResolver.URLS_PARAM));
-        } catch (final DataStoreException e) {
-            recordParameterFailure(dataConfig, JsonSourceResolver.URLS_PARAM, e);
-            return;
+        final boolean hasUrls = StringUtil.isNotBlank(paramMap.getAsString(JsonSourceResolver.URLS_PARAM));
+        List<String> urls = List.of();
+        JsonApiClient client = null;
+        UrlPaging paging = null;
+        if (hasUrls) {
+            try {
+                urls = UrlPaging.parseUrls(paramMap.getAsString(JsonSourceResolver.URLS_PARAM));
+                client = createApiClient(paramMap);
+                paging = new UrlPaging(paramMap, format);
+            } catch (final DataStoreException e) {
+                recordParameterFailure(dataConfig, paramMap, JsonSourceResolver.URLS_PARAM, e);
+                return;
+            }
         }
         final String rootPath = paramMap.getAsString(ROOT_PATH_PARAM);
         if (StringUtil.isNotBlank(rootPath) && format == JsonRecordReader.Format.JSONL) {
@@ -185,50 +193,99 @@ public class JsonDataStore extends AbstractDataStore {
         }
         final List<JsonSource> sourceList = createSourceResolver().resolve(paramMap);
 
-        if (sourceList.isEmpty()) {
+        if (sourceList.isEmpty() && urls.isEmpty()) {
             logger.warn("No sources to process");
             return;
         }
 
+        boolean aborted = false;
         for (final JsonSource source : sourceList) {
             if (!alive) {
                 logger.info("Stopped crawling: {}", source.getName());
                 break;
             }
-            if (!processSource(dataConfig, callback, paramMap, scriptMap, defaultDataMap, source, fileEncoding, format, rootPath,
-                    encryptPropertyPattern)) {
+            aborted = processSource(dataConfig, callback, paramMap, scriptMap, defaultDataMap, source, fileEncoding, format, rootPath,
+                    encryptPropertyPattern).aborted();
+            if (aborted) {
                 // The data store was asked to abort on this record; stop reading further sources.
                 break;
             }
         }
+
+        boolean failed = false;
+        for (final String url : urls) {
+            if (!alive || aborted) {
+                break;
+            }
+            final String name = UrlPaging.toName(url);
+            final Set<String> requested = new HashSet<>();
+            String currentUrl = paging.firstUrl(url);
+            for (int page = 1; currentUrl != null && alive; page++) {
+                final String pageName = name + "#page=" + page;
+                requested.add(currentUrl);
+                try (CurlResponse response = client.get(currentUrl, pageName, () -> alive)) {
+                    if (response == null) {
+                        break;
+                    }
+                    final SourceResult result = processSource(dataConfig, callback, paramMap, scriptMap, defaultDataMap,
+                            new UrlJsonSource(pageName, response), fileEncoding, format, rootPath, encryptPropertyPattern);
+                    aborted = result.aborted();
+                    if (aborted || !alive) {
+                        break;
+                    }
+                    if (result.unreadable()) {
+                        // processSource has recorded why
+                        failed = true;
+                        break;
+                    }
+                    if (result.rootPathUnmatched()) {
+                        // most likely an error body sent with a successful status
+                        throw new DataStoreException(ROOT_PATH_PARAM + " did not match anything in " + pageName + ".");
+                    }
+                    currentUrl = paging.nextUrl(url, currentUrl, page, result.records(), response, fileEncoding);
+                    if (currentUrl != null && requested.contains(currentUrl)) {
+                        throw new DataStoreException(pageName + " points to a page that was already read.");
+                    }
+                } catch (final IOException | DataStoreException e) {
+                    logger.warn("Failed to read {}.", pageName, e);
+                    ComponentUtil.getComponent(FailureUrlService.class).store(dataConfig, e.getClass().getCanonicalName(), pageName, e);
+                    failed = true;
+                    break;
+                }
+            }
+        }
+
+        // Since 15.11, Fess removes the documents it did not see only when storeData returns normally.
+        if (hasUrls && (failed || aborted)) {
+            throw new DataStoreException("The URLs were not read completely. See the failure URLs of this data config.");
+        }
     }
 
-    /**
-     * Reports a configuration error against the parameter that caused it, rather than letting it
-     * escape {@code storeData}.
-     *
-     * <p>
-     * An exception thrown out of {@code storeData} abandons every remaining source and is
-     * attributed by {@code DataIndexHelper} to the data config as a whole, so nothing in the
-     * failure record says which parameter was wrong. A failure record named after the parameter
-     * does, and the crawl ends the same way it would have anyway: with nothing indexed.
-     * </p>
-     *
-     * @param dataConfig the data configuration being crawled
-     * @param paramName the parameter carrying the unusable value
-     * @param e the failure it produced
-     */
-    private void recordParameterFailure(final DataConfig dataConfig, final String paramName, final DataStoreException e) {
+    private void recordParameterFailure(final DataConfig dataConfig, final DataStoreParams paramMap, final String paramName,
+            final DataStoreException e) {
         logger.warn("Invalid {} parameter.", paramName, e);
         ComponentUtil.getComponent(FailureUrlService.class)
                 .store(dataConfig, e.getClass().getCanonicalName(), getName() + ":" + paramName, e);
+        if (StringUtil.isNotBlank(paramMap.getAsString(JsonSourceResolver.URLS_PARAM))) {
+            throw e;
+        }
+    }
+
+    protected JsonApiClient createApiClient(final DataStoreParams paramMap) {
+        return new JsonApiClient(paramMap);
     }
 
     /**
-     * Creates the resolver that turns parameters into sources.
+     * What reading one source led to.
      *
-     * @return a resolver seeded with this data store's default file suffixes
+     * @param aborted whether the data store was asked to stop crawling
+     * @param records the number of records read, broken ones included
+     * @param unreadable whether the source, or a record of it, could not be parsed
+     * @param rootPathUnmatched whether {@code root_path} matched nothing
      */
+    protected record SourceResult(boolean aborted, int records, boolean unreadable, boolean rootPathUnmatched) {
+    }
+
     protected JsonSourceResolver createSourceResolver() {
         return new JsonSourceResolver(fileSuffixes);
     }
@@ -358,7 +415,10 @@ public class JsonDataStore extends AbstractDataStore {
         final Map<String, Object> scriptParamMap = new LinkedHashMap<>();
         for (final Map.Entry<String, Object> entry : paramMap.asMap().entrySet()) {
             final String key = entry.getKey();
-            scriptParamMap.put(key, encryptPropertyPattern.matcher(key).matches() ? null : entry.getValue());
+            // a URL query and a request header may carry a credential under any name
+            final boolean secret = encryptPropertyPattern.matcher(key).matches() || JsonSourceResolver.URLS_PARAM.equals(key)
+                    || key.startsWith(JsonApiClient.HEADER_PARAM_PREFIX) || key.startsWith(JsonApiClient.AUTH_PARAM_PREFIX);
+            scriptParamMap.put(key, secret ? null : entry.getValue());
         }
         return scriptParamMap;
     }
@@ -379,7 +439,7 @@ public class JsonDataStore extends AbstractDataStore {
      *            for the whole {@code storeData} call
      * @return {@code false} if crawling must stop, {@code true} to continue with the next source
      */
-    protected boolean processSource(final DataConfig dataConfig, final IndexUpdateCallback callback, final DataStoreParams paramMap,
+    protected SourceResult processSource(final DataConfig dataConfig, final IndexUpdateCallback callback, final DataStoreParams paramMap,
             final Map<String, String> scriptMap, final Map<String, Object> defaultDataMap, final JsonSource source,
             final String fileEncoding, final JsonRecordReader.Format format, final String rootPath, final Pattern encryptPropertyPattern) {
         final CrawlerStatsHelper crawlerStatsHelper = ComponentUtil.getCrawlerStatsHelper();
@@ -391,12 +451,16 @@ public class JsonDataStore extends AbstractDataStore {
         // encryptPropertyPattern. See createScriptParamMap's javadoc for why that matters.
         final Map<String, Object> scriptParamMap = createScriptParamMap(paramMap, encryptPropertyPattern);
         boolean aborted = false;
+        boolean unreadable = false;
+        boolean rootPathUnmatched = false;
+        int count = 0;
 
         logger.info("Loading {}", source.getName());
         try (JsonSource openSource = source;
                 InputStream in = openSource.openStream();
                 JsonRecordReader reader = new JsonRecordReader(in, fileEncoding, format, rootPath)) {
-            if (reader.isRootPathUnmatched()) {
+            rootPathUnmatched = reader.isRootPathUnmatched();
+            if (rootPathUnmatched) {
                 // Without this the crawl ends with zero documents, no log line and no failure: a
                 // typo in root_path is indistinguishable from an empty source. Only the setting
                 // names are logged, never anything read from the document.
@@ -405,7 +469,6 @@ public class JsonDataStore extends AbstractDataStore {
                                 + "Check it against the structure of the document.",
                         ROOT_PATH_PARAM, rootPath, dataConfig.getName(), source.getName());
             }
-            int count = 0;
             int consecutiveFailures = 0;
             int lastFailingLine = NO_FAILING_LINE;
             while (alive && reader.hasNext()) {
@@ -431,6 +494,7 @@ public class JsonDataStore extends AbstractDataStore {
                     consecutiveFailures = 0;
                     lastFailingLine = NO_FAILING_LINE;
                 } else {
+                    unreadable = true;
                     consecutiveFailures++;
                     final boolean sameRegion = lineNumber == lastFailingLine;
                     lastFailingLine = lineNumber;
@@ -511,11 +575,13 @@ public class JsonDataStore extends AbstractDataStore {
         } catch (final IOException e) {
             logger.warn("Failed to read {}.", source.getName(), e);
             recordSourceFailure(dataConfig, source, e);
+            unreadable = true;
         } catch (final DataStoreException e) {
             logger.warn("Failed to parse {}.", source.getName(), e);
             recordSourceFailure(dataConfig, source, e);
+            unreadable = true;
         }
-        return !aborted;
+        return new SourceResult(aborted, count, unreadable, rootPathUnmatched);
     }
 
     /**
