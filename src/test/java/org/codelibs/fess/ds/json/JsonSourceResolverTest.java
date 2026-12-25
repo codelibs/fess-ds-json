@@ -45,16 +45,14 @@ public class JsonSourceResolverTest {
     }
 
     /**
-     * Remote sources are a later phase, so {@code urls} must be refused rather than accepted and
-     * ignored. Ignored, it yields no exception, no failure record and no documents at all.
+     * {@code urls} is read by the data store, so on its own it names no local source.
      */
     @Test
-    public void test_urls_isRejectedUntilImplemented() {
+    public void test_urls_areNotLocalSources() {
         final DataStoreParams params = new DataStoreParams();
         params.put("urls", "http://example.com/a.json");
 
-        final DataStoreException e = assertThrows(DataStoreException.class, () -> resolver.resolve(params));
-        assertTrue(e.getMessage().contains("urls"), "the message must name the parameter: " + e.getMessage());
+        assertTrue(resolver.resolve(params).isEmpty());
     }
 
     /**

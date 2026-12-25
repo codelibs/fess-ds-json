@@ -4,8 +4,8 @@ JSON Data Store for Fess
 
 ## Overview
 
-JSON Data Store is an extension for Fess Data Store Crawling. It reads JSON files
-from the local file system and indexes each JSON object as a document.
+JSON Data Store is an extension for Fess Data Store Crawling. It reads JSON from
+local files or over HTTP and indexes each JSON object as a document.
 
 Three document shapes are supported, and by default the shape is detected from the
 document itself:
@@ -14,8 +14,7 @@ document itself:
 - a JSON array of objects, pretty-printed or minified
 - a single JSON object
 
-Records are pulled one at a time, so a large array is not held in memory. Remote
-sources are not supported: the `urls` parameter is rejected rather than ignored.
+Records are pulled one at a time, so a large array is not held in memory.
 
 ## Installation
 
@@ -76,13 +75,59 @@ Names are given in snake_case; the camelCase spelling of each (`file_encoding` /
 | `format` | Document shape: `auto`, `jsonl` or `json`. | `auto` |
 | `root_path` | JSON Pointer selecting the part of each document to read records from, e.g. `/data/items`. | |
 
-`files`, `directories` or both must be set; they are not exclusive, and each file
-is read once however many of them reach it. Files named in `files` are crawled in
+At least one of `files`, `directories` and `urls` must be set. Each file is read once
+however many of `files` and `directories` reach it. Files named in `files` are crawled in
 the given order, and the files found under a directory are crawled oldest first.
 
-An unusable `format`, `include_pattern`, `exclude_pattern` or `urls` value ends the
+An unusable `format`, `include_pattern`, `exclude_pattern` or `urls` setting ends the
 crawl before anything is read, and is recorded as a failure named after that
 parameter. An unusable `max_depth` is reported in the log and the default is used.
+
+### `urls`
+
+```
+urls=https://api.example.com/v1/articles
+auth.type=bearer
+auth.token=xxxxxxxx
+paging.type=cursor
+paging.next_pointer=/meta/next_cursor
+root_path=/data
+```
+
+Each URL is read with `GET`. Several URLs are separated by commas; a comma inside a
+query is kept. `format`, `root_path` and `file_encoding` apply to the responses.
+
+| Parameter | Description | Default |
+| --- | --- | --- |
+| `urls` | Comma-separated `http` / `https` URLs. A user name in the URL is rejected. | |
+| `auth.type` | `none`, `bearer` (`auth.token`), `basic` (`auth.username`, `auth.password`) or `header` (`auth.header` names the header, `auth.token` is its value). | `none` |
+| `header.<name>` | An additional request header. | |
+| `paging.type` | `none`, `page`, `offset`, `cursor` or `link`. | `none` |
+| `paging.page_param`, `paging.start` | `page`: the query parameter and the first page number. | `page`, `1` |
+| `paging.offset_param`, `paging.limit_param`, `paging.limit` | `offset`: the query parameters and the page size. | `offset`, `limit`, `100` |
+| `paging.cursor_param` | `cursor`: the query parameter that takes the cursor. | `cursor` |
+| `paging.next_pointer` | JSON Pointer to the next cursor (`cursor`, required) or to the next URL (`link`; without it the `Link` header with `rel="next"` is used). | |
+| `paging.max_pages` | More pages than this is a failure. | `10000` |
+| `max_retry_count` | Retries of a `429` or `5xx` response, waiting as `Retry-After` says (at most 60 seconds). | `3` |
+| `connection_timeout`, `read_timeout` | Milliseconds. | `10000`, `30000` |
+
+`page` and `offset` stop at a response with no records. `cursor` and `link` stop when
+there is no next value. A next URL on another scheme, host or port is not requested, so
+the credentials are not sent elsewhere, and redirects are not followed. Every URL in `urls` gets the same `auth.*`
+and `header.*` values, so list only servers that may receive them.
+
+Keep credentials in `auth.token` or `auth.password`: Fess encrypts parameters with such
+names. `urls`, `auth.*` and `header.*` are not visible to scripts.
+
+The crawl of a data config with `urls` fails when a URL cannot be read completely: a
+status other than `2xx`, an empty or unparseable response, a `root_path` that matches
+nothing, or a paging limit. The reason is in the failure URLs, without the query of the
+URL. The other URLs are still read. Fess 15.11 or later then keeps the documents of the
+previous crawls; earlier versions remove the documents that were not read. An API that
+answers `404`, or drops the `root_path` key, after the last page of `page` or `offset`
+paging therefore fails the crawl.
+
+There is no incremental fetch, OAuth or `POST`, and no proxy setting.
 
 ### `root_path`
 

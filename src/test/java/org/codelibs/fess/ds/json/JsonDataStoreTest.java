@@ -750,30 +750,6 @@ public class JsonDataStoreTest extends UnitDsTestCase {
     }
 
     /**
-     * Test that the not-yet-implemented urls parameter becomes a failure record named after that
-     * parameter rather than an exception escaping storeData. An escaping exception abandons the
-     * whole data config and files the failure against configId:name, so nothing in the record
-     * says which parameter caused it.
-     */
-    @Test
-    public void test_storeData_urlsIsReportedNotThrown() throws Exception {
-        final TestIndexUpdateCallback callback = new TestIndexUpdateCallback();
-        final DataStoreParams params = new DataStoreParams();
-        params.put("urls", "http://example.com/a.json");
-        final Map<String, String> scriptMap = new HashMap<>();
-        scriptMap.put("url", "url");
-
-        // Must not throw: an unsupported parameter is a configuration error to report.
-        dataStore.storeData(new DataConfig(), callback, params, scriptMap, new HashMap<>());
-
-        assertEquals("nothing is indexed", 0, callback.getDataMapList().size());
-        assertEquals("the configuration error is recorded exactly once: " + failureUrls, 1, failureUrls.size());
-        assertTrue("the failure names the offending parameter: " + failureUrls, failureUrls.get(0).endsWith("JsonDataStore:urls"));
-        assertTrue("the failure is reported as a DataStoreException: " + failureUrls,
-                failureUrls.get(0).startsWith("org.codelibs.fess.exception.DataStoreException @"));
-    }
-
-    /**
      * Test that the token-stream path gives up on a document truncated where it can never
      * resynchronize, instead of reading it forever, and says so in a warning.
      *
