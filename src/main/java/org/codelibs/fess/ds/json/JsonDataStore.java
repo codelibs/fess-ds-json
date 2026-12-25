@@ -20,6 +20,7 @@ import java.io.InputStream;
 import org.codelibs.curl.CurlResponse;
 import java.util.Set;
 import java.util.HashSet;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -115,6 +116,11 @@ public class JsonDataStore extends AbstractDataStore {
     /** Sentinel for "the previous record did not fail", distinct from every line number including -1. */
     private static final int NO_FAILING_LINE = Integer.MIN_VALUE;
 
+    private static final String KEEP_EXPIRES_DOCS_PARAM = "keep_expires_docs";
+
+    /** The script value which holds the roles; the records are asked for names only when a script refers to it. */
+    private static final String ROLES_VALUE = "json.roles";
+
     /** The parameters carrying a regular expression, checked before any source is opened. */
     private static final List<String> PATTERN_PARAMS =
             List.of(JsonSourceResolver.INCLUDE_PATTERN_PARAM, JsonSourceResolver.EXCLUDE_PATTERN_PARAM);
@@ -132,6 +138,43 @@ public class JsonDataStore extends AbstractDataStore {
     @Override
     protected String getName() {
         return this.getClass().getSimpleName();
+    }
+
+    @Override
+    public void store(final DataConfig config, final IndexUpdateCallback callback, final DataStoreParams initParamMap) {
+        final DataStoreParams params = new DataStoreParams();
+        params.putAll(config.getHandlerParameterMap());
+        // The roles are part of the document ID, so a revoked user would keep the old documents until they expire.
+        // Only for URLs: there a crawl which cannot read everything fails, while a missing file is only logged.
+        if (usesRoles(config.getHandlerScriptMap()) && RecordPermissions.isSet(params)
+                && StringUtil.isBlank(params.getAsString(KEEP_EXPIRES_DOCS_PARAM))
+                && StringUtil.isNotBlank(params.getAsString(JsonSourceResolver.URLS_PARAM))
+                && StringUtil.isBlank(params.getAsString(JsonSourceResolver.FILES_PARAM))
+                && StringUtil.isBlank(params.getAsString(JsonSourceResolver.DIRS_PARAM))) {
+            initParamMap.put(KEEP_EXPIRES_DOCS_PARAM, Constants.FALSE);
+        }
+        super.store(config, callback, initParamMap);
+    }
+
+    private static boolean usesRoles(final Map<String, String> scriptMap) {
+        return scriptMap.values().stream().anyMatch(value -> value != null && value.contains(ROLES_VALUE));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<String> getConfigRoles(final Map<String, Object> defaultDataMap) {
+        return defaultDataMap.get(ComponentUtil.getFessConfig().getIndexFieldRole()) instanceof final List<?> roles ? (List<String>) roles
+                : List.of();
+    }
+
+    private static void warnIfGuestRoles(final RecordPermissions permissions, final Map<String, Object> defaultDataMap) {
+        final List<String> guestRoles = new ArrayList<>(permissions.getDefaultRoles());
+        guestRoles.addAll(getConfigRoles(defaultDataMap));
+        guestRoles.retainAll(ComponentUtil.getFessConfig().getSearchGuestRoleList());
+        if (!guestRoles.isEmpty()) {
+            logger.warn("{} holds the guest role(s) {}, so anonymous searches find every document. Remove {role}guest from the "
+                    + "Permissions of the crawl config (and from {}) to restrict the documents to the users and groups their records "
+                    + "name.", ROLES_VALUE, guestRoles, RecordPermissions.DEFAULT_PERMISSIONS_PARAM);
+        }
     }
 
     @Override
@@ -169,7 +212,7 @@ public class JsonDataStore extends AbstractDataStore {
                 return;
             }
         }
-        final RecordPermissions permissions;
+        RecordPermissions permissions;
         try {
             permissions = RecordPermissions.of(paramMap);
         } catch (final DataStoreException e) {
@@ -178,7 +221,15 @@ public class JsonDataStore extends AbstractDataStore {
             throw e;
         }
         if (permissions != null) {
-            logger.info("The roles are read from the records. The Permissions of this data config are not applied.");
+            if (usesRoles(scriptMap)) {
+                warnIfGuestRoles(permissions, defaultDataMap);
+            } else {
+                logger.warn(
+                        "{} or {} is set, but no script value refers to {}, so the names in the records are not applied. "
+                                + "Add role={} to the script to use them.",
+                        RecordPermissions.USER_POINTER_PARAM, RecordPermissions.GROUP_POINTER_PARAM, ROLES_VALUE, ROLES_VALUE);
+                permissions = null;
+            }
         }
         final boolean hasUrls = StringUtil.isNotBlank(paramMap.getAsString(JsonSourceResolver.URLS_PARAM));
         List<String> urls = List.of();
@@ -538,13 +589,12 @@ public class JsonDataStore extends AbstractDataStore {
                     final Map<String, Object> resultMap = new LinkedHashMap<>(scriptParamMap);
                     resultMap.putAll(record);
 
-                    // before the script, so that a role script has the last word
                     if (permissions != null) {
-                        final List<String> roles = permissions.resolve(record);
+                        final List<String> roles = permissions.resolve(record, getConfigRoles(defaultDataMap));
                         if (roles.isEmpty()) {
                             hidden++;
                         }
-                        dataMap.put(ComponentUtil.getFessConfig().getIndexFieldRole(), roles);
+                        putRoles(resultMap, record, roles);
                     }
 
                     crawlerStatsHelper.record(statsKey, StatsAction.PREPARED);
@@ -604,9 +654,31 @@ public class JsonDataStore extends AbstractDataStore {
             unreadable = true;
         }
         if (hidden > 0) {
-            logger.info("{} records of {} name no user or group, so their documents get no role.", hidden, source.getName());
+            logger.info("{} records of {} name no user or group, and there is no default or configured permission, so {} is empty "
+                    + "for them.", hidden, source.getName(), ROLES_VALUE);
         }
         return new SourceResult(aborted, count, unreadable, rootPathUnmatched);
+    }
+
+    /**
+     * Offers the roles to the scripts as {@code json.roles}. They replace whatever the record holds under
+     * these names, so that a record cannot set its own roles past the encoding; the other fields of a
+     * {@code json} object of the record stay readable.
+     *
+     * @param resultMap the values the scripts read
+     * @param record the record
+     * @param roles the roles of the document
+     */
+    @SuppressWarnings("unchecked")
+    private void putRoles(final Map<String, Object> resultMap, final Map<String, Object> record, final List<String> roles) {
+        final Map<String, Object> json = new LinkedHashMap<>();
+        if (record.get("json") instanceof final Map<?, ?> fields) {
+            json.putAll((Map<String, Object>) fields);
+        }
+        json.put("roles", roles);
+        resultMap.put("json", json);
+        // convertValue returns a value of this very name before it evaluates the script
+        resultMap.remove(ROLES_VALUE);
     }
 
     /**

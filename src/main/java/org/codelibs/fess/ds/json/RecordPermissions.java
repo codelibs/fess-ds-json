@@ -36,9 +36,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 /**
- * The roles of a document, read from the users and groups its record names, plus
- * {@code default_permissions}. A record naming nobody gets the default permissions only, which hides
- * its document from searches when there are none.
+ * The roles of a document, offered to the crawl script as {@code json.roles}: the users and groups its
+ * record names, {@code default_permissions}, and the Permissions field of the data config. A record
+ * naming nobody gets the latter two only.
  */
 public class RecordPermissions {
 
@@ -110,18 +110,40 @@ public class RecordPermissions {
     }
 
     /**
+     * Tells whether a pointer is set, without checking it.
+     *
+     * @param paramMap the data store parameters
+     * @return {@code true} if the records are to be asked for names
+     */
+    public static boolean isSet(final DataStoreParams paramMap) {
+        return StringUtil.isNotBlank(paramMap.getAsString(USER_POINTER_PARAM))
+                || StringUtil.isNotBlank(paramMap.getAsString(GROUP_POINTER_PARAM));
+    }
+
+    /**
+     * Returns the encoded {@code default_permissions}.
+     *
+     * @return the roles, possibly none
+     */
+    public List<String> getDefaultRoles() {
+        return defaultRoles;
+    }
+
+    /**
      * Returns the roles of the document of a record.
      *
      * @param record the record
+     * @param configRoles the roles of the Permissions field of the data config
      * @return the roles, possibly none
      */
-    public List<String> resolve(final Map<String, Object> record) {
+    public List<String> resolve(final Map<String, Object> record, final List<String> configRoles) {
         final JsonNode node = objectMapper.valueToTree(record);
         final SystemHelper systemHelper = ComponentUtil.getSystemHelper();
         final Set<String> roles = new LinkedHashSet<>();
         add(roles, node, userPointer, systemHelper::getSearchRoleByUser);
         add(roles, node, groupPointer, systemHelper::getSearchRoleByGroup);
         roles.addAll(defaultRoles);
+        roles.addAll(configRoles);
         return new ArrayList<>(roles);
     }
 
