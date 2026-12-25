@@ -129,6 +129,61 @@ paging therefore fails the crawl.
 
 There is no incremental fetch, OAuth or `POST`, and no proxy setting.
 
+### Permissions from the records
+
+Parameter:
+
+```
+role.user_pointer=/acl/users
+role.group_pointer=/acl/groups
+default_permissions={role}admin
+```
+
+Script:
+
+```
+role=json.roles
+```
+
+The plugin offers who may read a document as `json.roles`, and the script decides whether to use it.
+`json.roles` holds:
+
+- the users and groups the record names at the pointers;
+- `default_permissions`;
+- the **Permissions** field of the data config.
+
+**Remove `{role}guest` from the Permissions field.** A new data config has it by default, and it is
+added to `json.roles` like the rest of the field, so every document is searchable without logging in
+until it is removed. A crawl logs a warning when the field or `default_permissions` holds a guest role.
+
+Without a script value which refers to `json.roles`, a document has just the **Permissions** field, and
+the pointers and `default_permissions` have no effect. A crawl logs a warning when a pointer is set but
+nothing refers to `json.roles`.
+
+| Parameter | Description |
+| --- | --- |
+| `role.user_pointer`, `role.group_pointer` | JSON Pointer in each record (after `root_path`) to a name or an array of names. `json.roles` is offered when at least one is set. |
+| `default_permissions` | Comma-separated permissions such as `{role}admin`, added to `json.roles`. |
+
+The names must be the ones Fess knows the users and groups by. Objects and names containing a
+backslash are skipped with a WARN. A record that names nobody gets `default_permissions` and the
+**Permissions** field only, and its document is not searchable when both are empty.
+
+While `json.roles` is offered, it replaces a `roles` field of a `json` object in the record, and a field
+named `json.roles`. The other fields of that object stay readable; a `json` field which is not an object
+is not.
+
+**Changing who may read a document does not remove its old version at once.** The roles are part of the
+document ID, so a changed record is indexed as a new document, and the old one stays searchable with its
+old roles until it expires (the cleanup period, 3 days by default). The same applies to the documents
+indexed before you first used `json.roles`, which usually carry `{role}guest`.
+
+When a script uses `json.roles` and the data config reads `urls` only, `keep_expires_docs=false` is set
+unless the data config sets it, so a crawl which succeeds removes the documents it did not index again,
+including those of records which failed in the script. With `files` or `directories` it is not set,
+because a missing or broken file does not fail the crawl; setting it yourself then removes the documents
+of everything that was not read.
+
 ### `root_path`
 
 A JSON Pointer to a nested array indexes its elements as records:
