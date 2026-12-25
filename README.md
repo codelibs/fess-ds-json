@@ -153,8 +153,8 @@ The plugin offers who may read a document as `json.roles`, and the script decide
 - the **Permissions** field of the data config.
 
 **Remove `{role}guest` from the Permissions field.** A new data config has it by default, and it is
-added to `json.roles` like the rest of the field, so every document is searchable by everyone until it
-is removed. A crawl logs a warning when the field or `default_permissions` holds a guest role.
+added to `json.roles` like the rest of the field, so every document is searchable without logging in
+until it is removed. A crawl logs a warning when the field or `default_permissions` holds a guest role.
 
 Without a script value which refers to `json.roles`, a document has just the **Permissions** field, and
 the pointers and `default_permissions` have no effect. A crawl logs a warning when a pointer is set but
