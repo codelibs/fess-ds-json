@@ -87,8 +87,8 @@ parameter. An unusable `max_depth` is reported in the log and the default is use
 
 ```
 urls=https://api.example.com/v1/articles
-auth.type=bearer
-auth.token=xxxxxxxx
+auth_type=bearer
+bearer.token=xxxxxxxx
 paging.type=cursor
 paging.next_pointer=/meta/next_cursor
 root_path=/data
@@ -100,7 +100,10 @@ query is kept. `format`, `root_path` and `file_encoding` apply to the responses.
 | Parameter | Description | Default |
 | --- | --- | --- |
 | `urls` | Comma-separated `http` / `https` URLs. A user name in the URL is rejected. | |
-| `auth.type` | `none`, `bearer` (`auth.token`), `basic` (`auth.username`, `auth.password`) or `header` (`auth.header` names the header, `auth.token` is its value). | `none` |
+| `auth_type` | `none`, `bearer`, `basic` or `api_key`. | `none` |
+| `bearer.token` | `bearer`: the token. | |
+| `basic.username`, `basic.password` | `basic`: the user name and the password. | |
+| `api_key.header`, `api_key.token` | `api_key`: the name of the request header and the key sent in it. | |
 | `header.<name>` | An additional request header. | |
 | `paging.type` | `none`, `page`, `offset`, `cursor` or `link`. | `none` |
 | `paging.page_param`, `paging.start` | `page`: the query parameter and the first page number. | `page`, `1` |
@@ -113,11 +116,12 @@ query is kept. `format`, `root_path` and `file_encoding` apply to the responses.
 
 `page` and `offset` stop at a response with no records. `cursor` and `link` stop when
 there is no next value. A next URL on another scheme, host or port is not requested, so
-the credentials are not sent elsewhere, and redirects are not followed. Every URL in `urls` gets the same `auth.*`
-and `header.*` values, so list only servers that may receive them.
+the credentials are not sent elsewhere, and redirects are not followed. Every URL in `urls` gets the same
+authentication and `header.*` values, so list only servers that may receive them.
 
-Keep credentials in `auth.token` or `auth.password`: Fess encrypts parameters with such
-names. `urls`, `auth.*` and `header.*` are not visible to scripts.
+Keep credentials in `bearer.token`, `basic.password` or `api_key.token`: Fess encrypts parameters
+with such names. `urls`, `header.*`, `auth_type`, `basic.*`, `bearer.*` and `api_key.*` are not
+visible to scripts.
 
 The crawl of a data config with `urls` fails when a URL cannot be read completely: a
 status other than `2xx`, an empty or unparseable response, a `root_path` that matches
