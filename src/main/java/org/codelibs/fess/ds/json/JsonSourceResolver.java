@@ -21,8 +21,10 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
@@ -93,6 +95,20 @@ public class JsonSourceResolver {
      *             valid regular expression
      */
     public List<JsonSource> resolve(final DataStoreParams paramMap) {
+        return resolve(paramMap, new LinkedHashMap<>());
+    }
+
+    /**
+     * Resolves the sources to crawl, and reports the paths which cannot be read.
+     *
+     * @param paramMap the data store parameters
+     * @param unreadable receives each path which is missing, of the wrong kind or cannot be listed
+     * @return the sources which could be found
+     * @throws DataStoreException if no source parameter is set, or if a pattern parameter is not a
+     *             valid regular expression
+     * @see #resolve(DataStoreParams)
+     */
+    public List<JsonSource> resolve(final DataStoreParams paramMap, final Map<String, DataStoreException> unreadable) {
         final String files = paramMap.getAsString(FILES_PARAM);
         final String dirs = paramMap.getAsString(DIRS_PARAM);
         final String urls = paramMap.getAsString(URLS_PARAM);
@@ -114,9 +130,9 @@ public class JsonSourceResolver {
             for (final String path : splitValues(files)) {
                 final File file = new File(path);
                 if (!file.exists()) {
-                    logger.warn("{} does not exist.", path);
+                    reportUnreadable(unreadable, file, path + " does not exist.");
                 } else if (!file.isFile()) {
-                    logger.warn("{} is not a file.", path);
+                    reportUnreadable(unreadable, file, path + " is not a file.");
                 } else if (!hasDesiredSuffix(file.getName(), suffixes)) {
                     logger.warn("{} is skipped because its suffix is not one of {}.", path, Arrays.toString(suffixes));
                 } else if (accepts(file.getAbsolutePath(), includePattern, excludePattern) && collectedFiles.add(identityOf(file))) {
@@ -132,9 +148,9 @@ public class JsonSourceResolver {
             for (final String path : splitValues(dirs)) {
                 final File dir = new File(path);
                 if (!dir.exists()) {
-                    logger.warn("{} does not exist.", path);
+                    reportUnreadable(unreadable, dir, path + " does not exist.");
                 } else if (!dir.isDirectory()) {
-                    logger.warn("{} is not a directory.", path);
+                    reportUnreadable(unreadable, dir, path + " is not a directory.");
                 } else {
                     if (recursive) {
                         final String canonicalRoot = canonicalPathOrNull(dir);
@@ -145,7 +161,8 @@ public class JsonSourceResolver {
                         }
                     }
                     final List<File> found = new ArrayList<>();
-                    collect(dir, suffixes, includePattern, excludePattern, recursive, maxDepth, 0, visitedDirs, collectedFiles, found);
+                    collect(dir, suffixes, includePattern, excludePattern, recursive, maxDepth, 0, visitedDirs, collectedFiles, found,
+                            unreadable);
                     found.sort(Comparator.comparingLong(File::lastModified));
                     found.forEach(f -> sources.add(new FileJsonSource(f)));
                 }
@@ -174,13 +191,14 @@ public class JsonSourceResolver {
      * @param collected identities of files already collected by this resolve call, so that
      *            overlapping roots do not hand the same file to the crawl twice
      * @param out collected files
+     * @param unreadable receives the directories which cannot be listed
      */
     private void collect(final File dir, final String[] suffixes, final Pattern includePattern, final Pattern excludePattern,
             final boolean recursive, final int maxDepth, final int depth, final Set<String> visited, final Set<String> collected,
-            final List<File> out) {
+            final List<File> out, final Map<String, DataStoreException> unreadable) {
         final File[] entries = dir.listFiles();
         if (entries == null) {
-            logger.warn("Failed to list {}.", dir.getAbsolutePath());
+            reportUnreadable(unreadable, dir, "Failed to list " + dir.getAbsolutePath() + ".");
             return;
         }
         for (final File entry : entries) {
@@ -196,13 +214,19 @@ public class JsonSourceResolver {
                         logger.warn("Skipping {} to avoid an unbounded or duplicate walk.", entry.getAbsolutePath());
                         continue;
                     }
-                    collect(entry, suffixes, includePattern, excludePattern, recursive, maxDepth, depth + 1, visited, collected, out);
+                    collect(entry, suffixes, includePattern, excludePattern, recursive, maxDepth, depth + 1, visited, collected, out,
+                            unreadable);
                 }
             } else if (hasDesiredSuffix(entry.getName(), suffixes) && accepts(entry.getAbsolutePath(), includePattern, excludePattern)
                     && collected.add(identityOf(entry))) {
                 out.add(entry);
             }
         }
+    }
+
+    private void reportUnreadable(final Map<String, DataStoreException> unreadable, final File file, final String message) {
+        logger.warn(message);
+        unreadable.put(file.getAbsolutePath(), new DataStoreException(message));
     }
 
     /**

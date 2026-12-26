@@ -79,6 +79,13 @@ At least one of `files`, `directories` and `urls` must be set. Each file is read
 however many of `files` and `directories` reach it. Files named in `files` are crawled in
 the given order, and the files found under a directory are crawled oldest first.
 
+The crawl fails when `files` or `directories` cannot be read completely: a path which is
+missing or of the wrong kind, a directory which cannot be listed (below a directory too,
+with `recursive=true`), a file which cannot be read, or a file or record which cannot be
+parsed. Each is recorded in the failure URLs, and everything else is still read. Fess 15.11
+or later then keeps the documents of the previous crawls; earlier versions remove the
+documents that were not read. An empty directory is not a failure.
+
 An unusable `format`, `include_pattern`, `exclude_pattern` or `urls` setting ends the
 crawl before anything is read, and is recorded as a failure named after that
 parameter. An unusable `max_depth` is reported in the log and the default is used.
@@ -184,9 +191,8 @@ indexed before you first used `json.roles`, which usually carry `{role}guest`.
 
 When a script uses `json.roles` and the data config reads `urls` only, `keep_expires_docs=false` is set
 unless the data config sets it, so a crawl which succeeds removes the documents it did not index again,
-including those of records which failed in the script. With `files` or `directories` it is not set,
-because a missing or broken file does not fail the crawl; setting it yourself then removes the documents
-of everything that was not read.
+including those of records which failed in the script. With `files` or `directories` it is not set;
+setting it yourself has the same effect.
 
 ### `root_path`
 

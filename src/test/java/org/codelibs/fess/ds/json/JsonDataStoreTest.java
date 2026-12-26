@@ -19,6 +19,8 @@ import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInfo;
 
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -215,27 +217,6 @@ public class JsonDataStoreTest extends UnitDsTestCase {
         final String encoding = invokeMethod(dataStore, "getFileEncoding", params);
 
         assertEquals("Shift_JIS", encoding);
-    }
-
-    /**
-     * Test storeData with empty file list.
-     */
-    @Test
-    public void test_storeData_emptyFileList() throws Exception {
-        DataConfig dataConfig = new DataConfig();
-        TestIndexUpdateCallback callback = new TestIndexUpdateCallback();
-        DataStoreParams params = new DataStoreParams();
-        Map<String, String> scriptMap = new HashMap<>();
-        Map<String, Object> defaultDataMap = new HashMap<>();
-
-        // Set invalid path to ensure empty file list
-        params.put("files", "/nonexistent/path/test.json");
-
-        // This should log a warning and return without processing
-        dataStore.storeData(dataConfig, callback, params, scriptMap, defaultDataMap);
-
-        // The callback must not receive anything when there is nothing to process.
-        assertTrue("callback should receive no records for an empty file list", callback.getDataMapList().isEmpty());
     }
 
     /**
@@ -470,6 +451,104 @@ public class JsonDataStoreTest extends UnitDsTestCase {
         }
     }
 
+    @Test
+    public void test_storeData_missingOrWrongKindOfPathFailsAfterTheOthersAreRead() throws Exception {
+        final Path dir = Files.createTempDirectory("missing");
+        final Path good = dir.resolve("good.jsonl");
+        final Path missing = dir.resolve("missing.jsonl");
+        final Path subDir = Files.createDirectory(dir.resolve("sub.jsonl"));
+
+        try {
+            Files.writeString(good, "{\"url\":\"http://example.com/1\"}\n");
+
+            // a missing file, a directory named as a file, a missing directory and a file named as a directory
+            for (final String[] broken : new String[][] { { "files", missing.toString() }, { "files", subDir.toString() },
+                    { "directories", missing.toString() }, { "directories", good.toString() } }) {
+                failureUrls.clear();
+                final TestIndexUpdateCallback callback = new TestIndexUpdateCallback();
+                final DataStoreParams params = new DataStoreParams();
+                params.put("files", good.toString());
+                params.put(broken[0], "files".equals(broken[0]) ? broken[1] + "," + good : broken[1]);
+
+                assertStoreDataFails(callback, params);
+
+                assertEquals("the other file is still read: " + broken[1], 1, callback.getDataMapList().size());
+                assertEquals(List.of(DataStoreException.class.getName() + " @ " + broken[1]), failureUrls);
+            }
+        } finally {
+            Files.deleteIfExists(subDir);
+            Files.deleteIfExists(good);
+            Files.deleteIfExists(dir);
+        }
+    }
+
+    @Test
+    public void test_storeData_onlyMissingPathFails() throws Exception {
+        final DataStoreParams params = new DataStoreParams();
+        params.put("directories", "/nonexistent/path");
+
+        assertStoreDataFails(new TestIndexUpdateCallback(), params);
+        assertEquals(1, failureUrls.size());
+    }
+
+    @Test
+    public void test_storeData_unlistableSubDirectoryFailsAfterTheOthersAreRead() throws Exception {
+        final Path dir = Files.createTempDirectory("unlistable");
+        final Path good = dir.resolve("good.jsonl");
+        final Path locked = Files.createDirectory(dir.resolve("locked"));
+
+        try {
+            Files.writeString(good, "{\"url\":\"http://example.com/1\"}\n");
+            assertTrue("the directory must become unlistable", locked.toFile().setReadable(false, false));
+            Assumptions.assumeTrue(!Files.isReadable(locked), "cannot make directory unreadable (running as root?)");
+
+            final TestIndexUpdateCallback callback = new TestIndexUpdateCallback();
+            final DataStoreParams params = new DataStoreParams();
+            params.put("directories", dir.toString());
+            params.put("recursive", "true");
+
+            assertStoreDataFails(callback, params);
+
+            assertEquals(1, callback.getDataMapList().size());
+            assertEquals(1, failureUrls.size());
+            assertTrue(failureUrls.toString(), failureUrls.get(0).endsWith(locked.toString()));
+        } finally {
+            locked.toFile().setReadable(true, false);
+            Files.deleteIfExists(locked);
+            Files.deleteIfExists(good);
+            Files.deleteIfExists(dir);
+        }
+    }
+
+    @Test
+    public void test_storeData_emptyDirectorySucceeds() throws Exception {
+        final Path dir = Files.createTempDirectory("empty");
+
+        try {
+            final TestIndexUpdateCallback callback = new TestIndexUpdateCallback();
+            final DataStoreParams params = new DataStoreParams();
+            params.put("directories", dir.toString());
+
+            dataStore.storeData(new DataConfig(), callback, params, new HashMap<>(), new HashMap<>());
+
+            assertTrue(callback.getDataMapList().isEmpty());
+            assertTrue(failureUrls.toString(), failureUrls.isEmpty());
+        } finally {
+            Files.deleteIfExists(dir);
+        }
+    }
+
+    private void assertStoreDataFails(final IndexUpdateCallback callback, final DataStoreParams params) {
+        final Map<String, String> scriptMap = new HashMap<>();
+        scriptMap.put("url", "url");
+        assertStoreDataFails(callback, params, scriptMap);
+    }
+
+    private void assertStoreDataFails(final IndexUpdateCallback callback, final DataStoreParams params,
+            final Map<String, String> scriptMap) {
+        assertThrows(DataStoreException.class, () -> dataStore.storeData(new DataConfig(), callback, params, scriptMap, new HashMap<>()));
+    }
+
     /**
      * Test that a file which cannot be read is recorded as a failure.
      */
@@ -490,10 +569,8 @@ public class JsonDataStoreTest extends UnitDsTestCase {
             final TestIndexUpdateCallback callback = new TestIndexUpdateCallback();
             final DataStoreParams params = new DataStoreParams();
             params.put("files", good + "," + bad);
-            final Map<String, String> scriptMap = new HashMap<>();
-            scriptMap.put("url", "url");
 
-            dataStore.storeData(new DataConfig(), callback, params, scriptMap, new HashMap<>());
+            assertStoreDataFails(callback, params);
 
             assertEquals("the readable file is still processed", 1, callback.getDataMapList().size());
             assertEquals("the unreadable file is recorded as a failure", 1, failureUrls.size());
@@ -556,7 +633,7 @@ public class JsonDataStoreTest extends UnitDsTestCase {
             final Map<String, String> scriptMap = new HashMap<>();
             scriptMap.put("url", "url");
 
-            dataStore.storeData(new DataConfig(), callback, params, scriptMap, new HashMap<>());
+            assertStoreDataFails(callback, params, scriptMap);
 
             assertEquals("only the first record is attempted: the record loop breaks on abort and the source loop "
                     + "breaks too, so file2's record is never reached: " + attempted, 1, attempted.size());
@@ -592,7 +669,7 @@ public class JsonDataStoreTest extends UnitDsTestCase {
             final Map<String, String> scriptMap = new HashMap<>();
             scriptMap.put("url", "url");
 
-            dataStore.storeData(new DataConfig(), callback, params, scriptMap, new HashMap<>());
+            assertStoreDataFails(callback, params, scriptMap);
 
             assertEquals("only the valid first line is stored", 1, callback.getDataMapList().size());
             assertEquals("exactly one failure is recorded for the malformed third line: " + failureUrls, 1, failureUrls.size());
@@ -629,8 +706,8 @@ public class JsonDataStoreTest extends UnitDsTestCase {
             final Map<String, String> scriptMap = new HashMap<>();
             scriptMap.put("url", "url");
 
-            // Must not throw: a malformed line is a record-level failure, not a crawl-level one.
-            dataStore.storeData(new DataConfig(), callback, params, scriptMap, new HashMap<>());
+            // A malformed line costs only itself; the crawl fails after everything else is read.
+            assertStoreDataFails(callback, params, scriptMap);
 
             assertEquals("every valid line is stored: " + callback.getDataMapList(), 3, callback.getDataMapList().size());
             assertEquals("only the malformed line is recorded as a failure: " + failureUrls, 1, failureUrls.size());
@@ -659,7 +736,7 @@ public class JsonDataStoreTest extends UnitDsTestCase {
             final Map<String, String> scriptMap = new HashMap<>();
             scriptMap.put("url", "url");
 
-            dataStore.storeData(new DataConfig(), callback, params, scriptMap, new HashMap<>());
+            assertStoreDataFails(callback, params, scriptMap);
 
             assertEquals("the line after the malformed one is still read: " + callback.getDataMapList(), 2,
                     callback.getDataMapList().size());
@@ -774,8 +851,7 @@ public class JsonDataStoreTest extends UnitDsTestCase {
             final Map<String, String> scriptMap = new HashMap<>();
             scriptMap.put("url", "url");
 
-            final List<String> logMessages =
-                    captureDataStoreLogs(() -> dataStore.storeData(new DataConfig(), callback, params, scriptMap, new HashMap<>()));
+            final List<String> logMessages = captureDataStoreLogs(() -> assertStoreDataFails(callback, params, scriptMap));
 
             assertEquals("the record before the truncation is stored", 1, callback.getDataMapList().size());
             assertEquals("one unparseable region is one failure record, however many times the parser trips over " + "it: " + failureUrls,
@@ -825,7 +901,7 @@ public class JsonDataStoreTest extends UnitDsTestCase {
             final Map<String, String> scriptMap = new HashMap<>();
             scriptMap.put("url", "url");
 
-            dataStore.storeData(new DataConfig(), callback, params, scriptMap, new HashMap<>());
+            assertStoreDataFails(callback, params, scriptMap);
 
             assertEquals(shape + ": the two records after the bad first line are stored: " + callback.getDataMapList(), 2,
                     callback.getDataMapList().size());
@@ -946,7 +1022,7 @@ public class JsonDataStoreTest extends UnitDsTestCase {
             final Map<String, String> scriptMap = new HashMap<>();
             scriptMap.put("url", "url");
 
-            dataStore.storeData(new DataConfig(), callback, params, scriptMap, new HashMap<>());
+            assertStoreDataFails(callback, params, scriptMap);
 
             assertEquals("both records below the two bad lines are stored: " + callback.getDataMapList(), 2,
                     callback.getDataMapList().size());
@@ -1007,7 +1083,7 @@ public class JsonDataStoreTest extends UnitDsTestCase {
             final Map<String, String> scriptMap = new HashMap<>();
             scriptMap.put("url", "url");
 
-            dataStore.storeData(new DataConfig(), callback, params, scriptMap, new HashMap<>());
+            assertStoreDataFails(callback, params, scriptMap);
 
             assertEquals("both valid records are stored: " + callback.getDataMapList(), 2, callback.getDataMapList().size());
             assertEquals("only the malformed line fails: " + failureUrls, 1, failureUrls.size());
@@ -1072,7 +1148,7 @@ public class JsonDataStoreTest extends UnitDsTestCase {
             final Map<String, String> scriptMap = new HashMap<>();
             scriptMap.put("url", "url");
 
-            dataStore.storeData(new DataConfig(), callback, params, scriptMap, new HashMap<>());
+            assertStoreDataFails(callback, params, scriptMap);
 
             assertEquals("one bad element is one failure record, not one per parser hiccup: " + failureUrls, 1, failureUrls.size());
             assertEquals("the elements on either side of the bad one are both stored: " + callback.getDataMapList(), 2,
@@ -1144,7 +1220,7 @@ public class JsonDataStoreTest extends UnitDsTestCase {
             final Map<String, String> scriptMap = new HashMap<>();
             scriptMap.put("url", "url");
 
-            dataStore.storeData(new DataConfig(), callback, params, scriptMap, new HashMap<>());
+            assertStoreDataFails(callback, params, scriptMap);
 
             assertEquals(shape + ": both indented records are stored: " + callback.getDataMapList(), 2, callback.getDataMapList().size());
             assertEquals("http://example.com/1", callback.getDataMapList().get(0).get("url"));
@@ -1210,7 +1286,7 @@ public class JsonDataStoreTest extends UnitDsTestCase {
             final Map<String, String> scriptMap = new HashMap<>();
             scriptMap.put("url", "url");
 
-            dataStore.storeData(new DataConfig(), callback, params, scriptMap, new HashMap<>());
+            assertStoreDataFails(callback, params, scriptMap);
 
             assertEquals("the two array element lines are stored as records: " + callback.getDataMapList(), 2,
                     callback.getDataMapList().size());
@@ -1554,7 +1630,7 @@ public class JsonDataStoreTest extends UnitDsTestCase {
             final Map<String, String> scriptMap = new HashMap<>();
             scriptMap.put("url", "url");
 
-            dataStore.storeData(new DataConfig(), callback, params, scriptMap, new HashMap<>());
+            assertStoreDataFails(callback, params, scriptMap);
 
             assertEquals("the lines either side of the null are still stored: " + failureUrls, 2, callback.getDataMapList().size());
             assertEquals("exactly one failure is recorded: " + failureUrls, 1, failureUrls.size());

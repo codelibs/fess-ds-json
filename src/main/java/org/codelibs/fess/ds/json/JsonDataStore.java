@@ -145,7 +145,7 @@ public class JsonDataStore extends AbstractDataStore {
         final DataStoreParams params = new DataStoreParams();
         params.putAll(config.getHandlerParameterMap());
         // The roles are part of the document ID, so a revoked user would keep the old documents until they expire.
-        // Only for URLs: there a crawl which cannot read everything fails, while a missing file is only logged.
+        // Only for URLs; the documents of files and directories are left to expire.
         if (usesRoles(config.getHandlerScriptMap()) && RecordPermissions.isSet(params)
                 && StringUtil.isBlank(params.getAsString(KEEP_EXPIRES_DOCS_PARAM))
                 && StringUtil.isNotBlank(params.getAsString(JsonSourceResolver.URLS_PARAM))
@@ -253,9 +253,13 @@ public class JsonDataStore extends AbstractDataStore {
             logger.warn("{} is ignored because {} is set: a document reached through a JSON Pointer is read as a token stream, "
                     + "not line by line.", FORMAT_PARAM, ROOT_PATH_PARAM);
         }
-        final List<JsonSource> sourceList = createSourceResolver().resolve(paramMap);
+        final Map<String, DataStoreException> unreadablePaths = new LinkedHashMap<>();
+        final List<JsonSource> sourceList = createSourceResolver().resolve(paramMap, unreadablePaths);
+        unreadablePaths.forEach((path, e) -> ComponentUtil.getComponent(FailureUrlService.class)
+                .store(dataConfig, e.getClass().getCanonicalName(), path, e));
+        boolean failed = !unreadablePaths.isEmpty();
 
-        if (sourceList.isEmpty() && urls.isEmpty()) {
+        if (sourceList.isEmpty() && urls.isEmpty() && !failed) {
             logger.warn("No sources to process");
             return;
         }
@@ -266,15 +270,16 @@ public class JsonDataStore extends AbstractDataStore {
                 logger.info("Stopped crawling: {}", source.getName());
                 break;
             }
-            aborted = processSource(dataConfig, callback, paramMap, scriptMap, defaultDataMap, source, fileEncoding, format, rootPath,
-                    encryptPropertyPattern, permissions).aborted();
+            final SourceResult result = processSource(dataConfig, callback, paramMap, scriptMap, defaultDataMap, source, fileEncoding,
+                    format, rootPath, encryptPropertyPattern, permissions);
+            failed |= result.unreadable();
+            aborted = result.aborted();
             if (aborted) {
                 // The data store was asked to abort on this record; stop reading further sources.
                 break;
             }
         }
 
-        boolean failed = false;
         for (final String url : urls) {
             if (!alive || aborted) {
                 break;
@@ -318,8 +323,8 @@ public class JsonDataStore extends AbstractDataStore {
         }
 
         // Since 15.11, Fess removes the documents it did not see only when storeData returns normally.
-        if (hasUrls && (failed || aborted)) {
-            throw new DataStoreException("The URLs were not read completely. See the failure URLs of this data config.");
+        if (failed || aborted) {
+            throw new DataStoreException("The sources were not read completely. See the failure URLs of this data config.");
         }
     }
 
