@@ -86,7 +86,7 @@ parsed. Each is recorded in the failure URLs, and everything else is still read.
 or later then keeps the documents of the previous crawls; earlier versions remove the
 documents that were not read. An empty directory is not a failure.
 
-An unusable `format`, `include_pattern`, `exclude_pattern` or `urls` setting ends the
+An unusable `format`, `include_pattern`, `exclude_pattern` or `urls` setting fails the
 crawl before anything is read, and is recorded as a failure named after that
 parameter. An unusable `max_depth` is reported in the log and the default is used.
 

@@ -753,7 +753,7 @@ public class JsonDataStoreTest extends UnitDsTestCase {
      * record behind.
      */
     @Test
-    public void test_storeData_invalidFormatIsReportedNotThrown() throws Exception {
+    public void test_storeData_invalidFormatFailsTheCrawl() throws Exception {
         final Path file = Files.createTempFile("badformat", ".jsonl");
 
         try {
@@ -766,8 +766,8 @@ public class JsonDataStoreTest extends UnitDsTestCase {
             final Map<String, String> scriptMap = new HashMap<>();
             scriptMap.put("url", "url");
 
-            // Must not throw: an unknown format is a configuration error to report, not a crash.
-            dataStore.storeData(new DataConfig(), callback, params, scriptMap, new HashMap<>());
+            // returning normally would let Fess remove the documents of the previous crawls
+            assertStoreDataFails(callback, params, scriptMap);
 
             assertEquals("nothing is indexed with an unusable configuration", 0, callback.getDataMapList().size());
             assertEquals("the configuration error is recorded exactly once: " + failureUrls, 1, failureUrls.size());
@@ -782,18 +782,18 @@ public class JsonDataStoreTest extends UnitDsTestCase {
     /**
      * Test that an invalid regular expression in include_pattern or exclude_pattern becomes a
      * failure record named after that parameter, rather than a PatternSyntaxException escaping
-     * storeData. An escaping exception abandons the whole data config and files the failure
+     * storeData. That exception would abandon the whole data config and files the failure
      * against configId:name, so nothing in the record says which parameter was wrong.
      */
     @Test
-    public void test_storeData_invalidPatternIsReportedNotThrown() throws Exception {
+    public void test_storeData_invalidPatternFailsTheCrawl() throws Exception {
         assertPatternParameterIsReported("include_pattern");
         assertPatternParameterIsReported("exclude_pattern");
     }
 
     /**
      * Runs storeData with one parameter carrying an invalid regular expression and checks that it
-     * produces a single failure record rather than an exception.
+     * fails with a single failure record named after the parameter.
      *
      * @param patternParam the parameter to test
      * @throws Exception if the temporary file cannot be handled
@@ -812,8 +812,8 @@ public class JsonDataStoreTest extends UnitDsTestCase {
             final Map<String, String> scriptMap = new HashMap<>();
             scriptMap.put("url", "url");
 
-            // Must not throw: a bad pattern is a configuration error to report, not a crash.
-            dataStore.storeData(new DataConfig(), callback, params, scriptMap, new HashMap<>());
+            // returning normally would let Fess remove the documents of the previous crawls
+            assertStoreDataFails(callback, params, scriptMap);
 
             assertEquals(patternParam + ": nothing is indexed with an unusable configuration", 0, callback.getDataMapList().size());
             assertEquals(patternParam + ": the configuration error is recorded exactly once: " + failureUrls, 1, failureUrls.size());

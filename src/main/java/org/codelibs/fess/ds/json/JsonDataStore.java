@@ -193,8 +193,7 @@ public class JsonDataStore extends AbstractDataStore {
             // every remaining source instead of reporting a plain configuration error.
             format = JsonRecordReader.parseFormat(paramMap.getAsString(FORMAT_PARAM));
         } catch (final DataStoreException e) {
-            recordParameterFailure(dataConfig, paramMap, FORMAT_PARAM, e);
-            return;
+            throw recordParameterFailure(dataConfig, FORMAT_PARAM, e);
         }
         // The pattern parameters get the same treatment, and mostly for the same reason: an
         // uncaught PatternSyntaxException abandons the whole data config and is filed against
@@ -208,17 +207,14 @@ public class JsonDataStore extends AbstractDataStore {
             try {
                 JsonSourceResolver.compilePattern(patternParam, paramMap.getAsString(patternParam));
             } catch (final DataStoreException e) {
-                recordParameterFailure(dataConfig, paramMap, patternParam, e);
-                return;
+                throw recordParameterFailure(dataConfig, patternParam, e);
             }
         }
         RecordPermissions permissions;
         try {
             permissions = RecordPermissions.of(paramMap);
         } catch (final DataStoreException e) {
-            // returning normally would let Fess remove the documents of the previous crawls
-            recordParameterFailure(dataConfig, paramMap, "role", e);
-            throw e;
+            throw recordParameterFailure(dataConfig, "role", e);
         }
         if (permissions != null) {
             if (usesRoles(scriptMap)) {
@@ -241,8 +237,7 @@ public class JsonDataStore extends AbstractDataStore {
                 client = createApiClient(paramMap);
                 paging = new UrlPaging(paramMap, format);
             } catch (final DataStoreException e) {
-                recordParameterFailure(dataConfig, paramMap, JsonSourceResolver.URLS_PARAM, e);
-                return;
+                throw recordParameterFailure(dataConfig, JsonSourceResolver.URLS_PARAM, e);
             }
         }
         final String rootPath = paramMap.getAsString(ROOT_PATH_PARAM);
@@ -328,14 +323,12 @@ public class JsonDataStore extends AbstractDataStore {
         }
     }
 
-    private void recordParameterFailure(final DataConfig dataConfig, final DataStoreParams paramMap, final String paramName,
-            final DataStoreException e) {
+    // the caller throws it: returning normally would let Fess remove the documents of the previous crawls
+    private DataStoreException recordParameterFailure(final DataConfig dataConfig, final String paramName, final DataStoreException e) {
         logger.warn("Invalid {} parameter.", paramName, e);
         ComponentUtil.getComponent(FailureUrlService.class)
                 .store(dataConfig, e.getClass().getCanonicalName(), getName() + ":" + paramName, e);
-        if (StringUtil.isNotBlank(paramMap.getAsString(JsonSourceResolver.URLS_PARAM))) {
-            throw e;
-        }
+        return e;
     }
 
     protected JsonApiClient createApiClient(final DataStoreParams paramMap) {
