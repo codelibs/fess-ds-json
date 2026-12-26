@@ -20,6 +20,7 @@ import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.function.BooleanSupplier;
+import java.util.regex.Pattern;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -44,17 +45,20 @@ public class JsonApiClient {
 
     private static final Logger logger = LogManager.getLogger(JsonApiClient.class);
 
-    protected static final String AUTH_PARAM_PREFIX = "auth.";
+    protected static final String AUTH_TYPE_PARAM = "auth_type";
 
-    protected static final String AUTH_TYPE_PARAM = "auth.type";
+    protected static final String BASIC_USERNAME_PARAM = "basic.username";
 
-    protected static final String AUTH_TOKEN_PARAM = "auth.token";
+    protected static final String BASIC_PASSWORD_PARAM = "basic.password";
 
-    protected static final String AUTH_USERNAME_PARAM = "auth.username";
+    protected static final String BEARER_TOKEN_PARAM = "bearer.token";
 
-    protected static final String AUTH_PASSWORD_PARAM = "auth.password";
+    protected static final String API_KEY_HEADER_PARAM = "api_key.header";
 
-    protected static final String AUTH_HEADER_PARAM = "auth.header";
+    protected static final String API_KEY_TOKEN_PARAM = "api_key.token";
+
+    // Fess also resolves a parameter written in camelCase (authType, apiKey.token)
+    private static final Pattern AUTH_PARAM_PATTERN = Pattern.compile("auth_type|authType|(basic|bearer|api_key|apiKey)\\..*");
 
     protected static final String HEADER_PARAM_PREFIX = "header.";
 
@@ -90,17 +94,21 @@ public class JsonApiClient {
         final String authType = paramMap.getAsString(AUTH_TYPE_PARAM, "none").trim();
         switch (authType) {
         case "none" -> logger.debug("No authentication.");
-        case "bearer" -> headers.put("Authorization", "Bearer " + require(paramMap, AUTH_TOKEN_PARAM));
+        case "bearer" -> headers.put("Authorization", "Bearer " + require(paramMap, BEARER_TOKEN_PARAM));
         case "basic" -> headers.put("Authorization",
                 "Basic " + Base64.getEncoder()
-                        .encodeToString((require(paramMap, AUTH_USERNAME_PARAM) + ":" + require(paramMap, AUTH_PASSWORD_PARAM))
+                        .encodeToString((require(paramMap, BASIC_USERNAME_PARAM) + ":" + require(paramMap, BASIC_PASSWORD_PARAM))
                                 .getBytes(StandardCharsets.UTF_8)));
-        case "header" -> headers.put(require(paramMap, AUTH_HEADER_PARAM), require(paramMap, AUTH_TOKEN_PARAM));
+        case "api_key" -> headers.put(require(paramMap, API_KEY_HEADER_PARAM), require(paramMap, API_KEY_TOKEN_PARAM));
         default -> throw new DataStoreException("Unknown " + AUTH_TYPE_PARAM + ": " + authType);
         }
         maxRetryCount = getInt(paramMap, MAX_RETRY_COUNT_PARAM, 3, 0);
         connectionTimeout = getInt(paramMap, CONNECTION_TIMEOUT_PARAM, 10_000, 1);
         readTimeout = getInt(paramMap, READ_TIMEOUT_PARAM, 30_000, 1);
+    }
+
+    static boolean isAuthParam(final String key) {
+        return AUTH_PARAM_PATTERN.matcher(key).matches();
     }
 
     /**

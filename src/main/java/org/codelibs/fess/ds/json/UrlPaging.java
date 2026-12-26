@@ -157,7 +157,7 @@ public class UrlPaging {
                 throw new DataStoreException("urls accepts http and https URLs only.");
             }
             if (uri.getRawUserInfo() != null) {
-                throw new DataStoreException("urls must not contain a user name or password. Use auth.type=basic.");
+                throw new DataStoreException("urls must not contain a user name or password. Use auth_type=basic.");
             }
             urls.add(url);
         }

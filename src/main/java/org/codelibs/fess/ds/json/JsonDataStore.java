@@ -479,7 +479,7 @@ public class JsonDataStore extends AbstractDataStore {
             final String key = entry.getKey();
             // a URL query and a request header may carry a credential under any name
             final boolean secret = encryptPropertyPattern.matcher(key).matches() || JsonSourceResolver.URLS_PARAM.equals(key)
-                    || key.startsWith(JsonApiClient.HEADER_PARAM_PREFIX) || key.startsWith(JsonApiClient.AUTH_PARAM_PREFIX);
+                    || key.startsWith(JsonApiClient.HEADER_PARAM_PREFIX) || JsonApiClient.isAuthParam(key);
             scriptParamMap.put(key, secret ? null : entry.getValue());
         }
         return scriptParamMap;

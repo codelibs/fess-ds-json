@@ -126,7 +126,7 @@ public class JsonUrlCrawlTest extends UnitDsTestCase {
     public void test_bearerAndExtraHeader() {
         server.handler = r -> json("[]");
 
-        crawl(params("urls", server.url("/a"), "auth.type", "bearer", "auth.token", "t0k", "header.X-Extra", "yes"));
+        crawl(params("urls", server.url("/a"), "auth_type", "bearer", "bearer.token", "t0k", "header.X-Extra", "yes"));
 
         assertEquals("Bearer t0k", server.requests.get(0).headers.get("authorization"));
         assertEquals("yes", server.requests.get(0).headers.get("x-extra"));
@@ -136,17 +136,27 @@ public class JsonUrlCrawlTest extends UnitDsTestCase {
     public void test_basicAuth() {
         server.handler = r -> json("[]");
 
-        crawl(params("urls", server.url("/a"), "auth.type", "basic", "auth.username", "user", "auth.password", "pw"));
+        crawl(params("urls", server.url("/a"), "auth_type", "basic", "basic.username", "user", "basic.password", "pw"));
 
         assertEquals("Basic " + Base64.getEncoder().encodeToString("user:pw".getBytes(StandardCharsets.UTF_8)),
                 server.requests.get(0).headers.get("authorization"));
     }
 
     @Test
-    public void test_headerAuth() {
+    public void test_apiKeyAuth() {
         server.handler = r -> json("[]");
 
-        crawl(params("urls", server.url("/a"), "auth.type", "header", "auth.header", "X-API-Key", "auth.token", "k3y"));
+        crawl(params("urls", server.url("/a"), "auth_type", "api_key", "api_key.header", "X-API-Key", "api_key.token", "k3y"));
+
+        assertEquals("k3y", server.requests.get(0).headers.get("x-api-key"));
+    }
+
+    /** Fess resolves a snake_case parameter name to its camelCase spelling. */
+    @Test
+    public void test_camelCaseAuthNames() {
+        server.handler = r -> json("[]");
+
+        crawl(params("urls", server.url("/a"), "authType", "api_key", "apiKey.header", "X-API-Key", "apiKey.token", "k3y"));
 
         assertEquals("k3y", server.requests.get(0).headers.get("x-api-key"));
     }
@@ -224,7 +234,7 @@ public class JsonUrlCrawlTest extends UnitDsTestCase {
             other.handler = r -> json("[{\"id\":\"x\"}]");
             server.handler = r -> new Response(200, "[{\"id\":\"1\"}]", Map.of("Link", "<" + other.url("/b") + ">; rel=next"));
 
-            assertCrawlFails(params("urls", server.url("/a"), "paging.type", "link", "auth.type", "bearer", "auth.token", "t0k"));
+            assertCrawlFails(params("urls", server.url("/a"), "paging.type", "link", "auth_type", "bearer", "bearer.token", "t0k"));
 
             assertEquals(0, other.requests.size());
         }
@@ -278,14 +288,23 @@ public class JsonUrlCrawlTest extends UnitDsTestCase {
         assertFalse(failureUrls.toString(), failureUrls.toString().contains("S3CRET"));
     }
 
-    /** auth.* stays hidden even where the configured encryption pattern would not cover it. */
+    /** The authentication settings stay hidden even where the configured encryption pattern would not cover them. */
     @Test
     public void test_scriptsCannotReadAuthSettings() {
-        final Map<String, Object> scriptParams = dataStore.createScriptParamMap(params("auth.token", "S3CRET", "auth.username", "u"),
-                java.util.regex.Pattern.compile("nothing"));
+        final String[] names = { "auth_type", "authType", "basic.username", "basic.password", "bearer.token", "api_key.header",
+                "api_key.token", "apiKey.header", "apiKey.token" };
+        final DataStoreParams params = params("root_path", "/items");
+        for (final String name : names) {
+            params.put(name, "S3CRET");
+        }
 
-        assertNull("auth.token", scriptParams.get("auth.token"));
-        assertNull("auth.username", scriptParams.get("auth.username"));
+        final Map<String, Object> scriptParams = dataStore.createScriptParamMap(params, java.util.regex.Pattern.compile("nothing"));
+
+        for (final String name : names) {
+            assertTrue(name, scriptParams.containsKey(name));
+            assertNull(name, scriptParams.get(name));
+        }
+        assertEquals("/items", scriptParams.get("root_path"));
     }
 
     @Test
@@ -386,8 +405,12 @@ public class JsonUrlCrawlTest extends UnitDsTestCase {
 
         assertCrawlFails(params("urls", "ftp://127.0.0.1/items"));
         assertCrawlFails(params("urls", url.replace("http://", "http://user:pw@")));
-        assertCrawlFails(params("urls", url, "auth.type", "bearer"));
-        assertCrawlFails(params("urls", url, "auth.type", "oauth"));
+        assertCrawlFails(params("urls", url, "auth_type", "bearer"));
+        assertCrawlFails(params("urls", url, "auth_type", "basic", "basic.username", "user"));
+        assertCrawlFails(params("urls", url, "auth_type", "api_key", "api_key.token", "k3y"));
+        assertCrawlFails(params("urls", url, "auth_type", "api_key", "api_key.header", "X-API-Key"));
+        assertCrawlFails(params("urls", url, "auth_type", "header", "api_key.header", "X-API-Key", "api_key.token", "k3y"));
+        assertCrawlFails(params("urls", url, "auth_type", "oauth"));
         assertCrawlFails(params("urls", url, "paging.type", "token"));
         assertCrawlFails(params("urls", url, "paging.type", "cursor"));
         assertCrawlFails(params("urls", url, "paging.type", "cursor", "paging.next_pointer", "/next", "format", "jsonl"));
