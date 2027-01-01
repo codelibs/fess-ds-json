@@ -228,7 +228,7 @@ warning once it has produced only failures for long enough.
 ## Notes
 
 Parameters whose names match `app.encrypt.property.pattern` (by default anything
-ending in `password`, `key`, `token` or `secret`) are visible to scripts as `null`,
+ending in `password`, `passphrase`, `key`, `token` or `secret`, ignoring case) are visible to scripts as `null`,
 so a credential in the data store parameters cannot be copied into an indexed
 field. A record field of the same name still takes priority, as any record field
 does over a parameter.

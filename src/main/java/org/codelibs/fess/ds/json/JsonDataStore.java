@@ -80,7 +80,7 @@ public class JsonDataStore extends AbstractDataStore {
      * {@link org.codelibs.fess.mylasta.direction.FessConfig}, matching the documented default
      * for {@code app.encrypt.property.pattern} in {@code fess_config.properties}.
      */
-    protected static final String DEFAULT_ENCRYPT_PROPERTY_PATTERN = ".*password|.*key|.*token|.*secret";
+    protected static final String DEFAULT_ENCRYPT_PROPERTY_PATTERN = "(?i).*password|.*passphrase|.*key|.*token|.*secret";
 
     /**
      * Character encoding of the sources.
