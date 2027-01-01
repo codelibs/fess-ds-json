@@ -1499,6 +1499,27 @@ public class JsonDataStoreTest extends UnitDsTestCase {
     }
 
     /**
+     * Test that the fallback hides what the {@code app.encrypt.property.pattern} shipped with Fess
+     * hides: names in any letter case, and passphrases.
+     */
+    @Test
+    public void test_resolveEncryptPropertyPattern_fallbackIgnoresCaseAndCoversPassphrases() throws Exception {
+        final JsonDataStore store = new JsonDataStore() {
+            @Override
+            protected FessConfig fetchFessConfig() {
+                return null;
+            }
+        };
+
+        final Pattern pattern = store.resolveEncryptPropertyPattern();
+
+        for (final String key : new String[] { "PASSWORD", "Secret", "API_KEY", "accessToken", "passphrase", "ssh.PassPhrase" }) {
+            assertTrue(key + " must be recognized", pattern.matcher(key).matches());
+        }
+        assertFalse("a non-sensitive key must not be blanked", pattern.matcher("files").matches());
+    }
+
+    /**
      * Test that filtering falls back to the default pattern and carries on when the configured
      * pattern is blank.
      */
